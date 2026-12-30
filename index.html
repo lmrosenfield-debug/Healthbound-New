@@ -6224,6 +6224,10 @@ body{background:#f7f8fc}
 .hb-auth input:focus{outline:2px solid var(--indigo)}.hb-auth [role=alert]{color:#a33242}.welcome .wlinks{gap:16px}.hb-auth .text-button{justify-content:center}
 .hb-upload{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin:0 0 20px}.hb-upload small,.hb-review p{color:#626985;font-size:13px;line-height:1.5}
 .hb-review{margin:auto;width:min(940px,96vw);height:auto;max-height:90dvh;padding:0;border:0;border-radius:22px;color:#181d34;background:#fff;overscroll-behavior:contain;box-shadow:0 22px 92px #15183e33}
+.review-labs{border:1px solid #dfe2ef;border-radius:12px;padding:10px 14px;margin:14px 0 0;min-width:0}
+.review-labs legend{font-weight:700}
+.review-labs label{display:flex;align-items:center;gap:8px;font-size:14px;min-height:34px;cursor:pointer}
+.review-labs input{flex:none}
 .hb-review::backdrop{background:#11163270;backdrop-filter:blur(4px)}
 .hb-review header,.hb-review section,.hb-review footer{padding:18px 24px;border-bottom:1px solid #e8e9f1}
 .hb-review h2{font-size:26px;letter-spacing:-.045em;margin:8px 0}.hb-review p{margin:6px 0}
@@ -7003,6 +7007,24 @@ function hbColumn(text){
  if(/^(course|courseid|class|coursecode|courseno|coursenumber|catalog|code|catalogno|subject|subjectcatalog|dept|subj|department|number|no|num|catalognumber)$/.test(k))return 'code'
  return 'extra'
 }
+function scienceRequirement(dept,num,title){
+ const combined=/(?:\b(?:with|and|w\s*\/|lecture)|[&+])\s*(?:a\s+)?lab(?:oratory)?\b/i.test(title)
+ const lab=/\blab(?:oratory)?\b/i.test(title)&&!combined
+ const subject=title.replace(/\b(?:lab(?:oratory)?|lecture|with|and)\b|\bw\s*\/|[&+(),:]/gi,' ').replace(/\s+/g,' ').trim()
+ const sequence=subject.match(/\b(II|I|1|2)$/i)?.[1]
+ const base=subject.replace(/\s+(II|I|1|2)$/i,'')
+ let key
+ if(/^BIO/.test(dept)&&/^(?:(?:introductory|intro|general|gen) )?bio(?:logy)?$/i.test(base))key='biology'
+ if(/^(CHEM|CHM)/.test(dept)){
+  if(/^(?:gen(?:eral)? )chem(?:istry)?$/i.test(base))key='genchem'
+  if(/^(?:orgo|organic|org)(?: chem(?:istry)?)?$/i.test(base))key='orgo'
+ }
+ if(/^PHYS/.test(dept)&&/^(?:(?:general|college|university) )?physics$/i.test(base))key='physics'
+ if(!key||(!sequence&&!lab&&!['genchem','orgo'].includes(key)))return ''
+ const numberedSecond=(key==='genchem'&&/^112L?$/.test(num))||(key==='orgo'&&/^262L?$/.test(num))
+ const second=sequence?/^(II|2)$/i.test(sequence):numberedSecond
+ return key+(second?'2':'1')+(lab?'lab':'')
+}
 function hbTranscript(lines,school,requirements){
  let term='',source='',transfer=false,rows=[],skipped=[],totals,columns=null
  const clean=t=>t.normalize('NFKC').replace(/[−–—]/g,'-').replace(/\s+/g,' ').trim()
@@ -7036,13 +7058,18 @@ function hbTranscript(lines,school,requirements){
  }
  }
  let rowTerm=hbSeason(cells.term||'')||term
- let match=line.match(codeRE)||cells.code?.match(codeRE)
+ // A leading semester such as "Fall 2024" also matches the course-code pattern.
+ const courseCell=cells.code?.match(codeRE)
+ let match=courseCell||line.match(codeRE)
+ if(match&&hbSeason(match[0]))continue
  if(!match&&/^[A-Z]+\s+\D/.test(line)&&/^\d[\dA-Z]*$/.test(lines[i+1]||'')&&/\d+\.\d+$/.test(line)){
  let number=lines[++i];while(/^\d{1,3}$/.test(lines[i+1]||''))number+=lines[++i]
  line=line.replace(' ',' '+number+' ');match=line.match(codeRE)
  }
  if(!match)continue
- let dept=match[1].toUpperCase(),num=match[2].toUpperCase(),body=line.replace(codeRE,'')
+ const dept=match[1].toUpperCase(),num=match[2].toUpperCase()
+ const codeText=match[0].trim()
+ const body=line.includes(codeText)?line.slice(line.indexOf(codeText)+codeText.length).trim():line.replace(codeRE,'')
  let name,units,grade
  const credit=cells.units||cells.earned
  if(cells.title&&/^\d+(?:[.,]\d+)?$/.test(credit)&&columns?.some(p=>p.k==='grade')){
@@ -7060,9 +7087,10 @@ function hbTranscript(lines,school,requirements){
  const code=dept+' '+num,second=/\b(II|2)(?:\s+lab(?:oratory)?)?$/i.test(name),suffix=second?'2':'1'
  let classification='Other',req=''
  if(/^BIOCHEM/.test(dept)){classification='Chemistry';req='biochem'}
- else if(/^BIO/.test(dept)){classification='Biology';if(/^(?:(?:introductory|general) )?bio(?:logy)?\b/i.test(name)&&/\blab(?:oratory)?\b/i.test(name))req='biology'+suffix+'lab';else if(/^(introductory|general) biology (I|II|1|2)$/i.test(name))req='biology'+suffix}
- else if(/^(CHEM|CHM)/.test(dept)){classification='Chemistry';if(/^(organic|orgo|org chem)\b/i.test(name)&&/\blab(?:oratory)?\b/i.test(name))req='orgo'+suffix+'lab';else if(!/lab/i.test(name)){if(/^Gen(eral)? Chem/i.test(name))req='genchem'+(second||num==='112'?'2':'1');if(/^Organic Chem/i.test(name))req='orgo'+(second||num==='262'?'2':'1')}}
- else if(/^PHYS/.test(dept)){classification='Physics';if(/physics (I|II|1|2)$/i.test(name))req='physics'+suffix}
+ else if(/^(BIO|CHEM|CHM|PHYS)/.test(dept)){
+  classification=dept.startsWith('BIO')?'Biology':dept.startsWith('PHYS')?'Physics':'Chemistry'
+  req=scienceRequirement(dept,num,name)
+ }
  else if(/^(MATH|MTH|STA)/.test(dept)){
   classification='Mathematics'
   if(isCalcTwo(code,name) && requirements.some(item=>item.key==='calc2'))req='calc2'
@@ -7108,6 +7136,16 @@ function hbImport({state,commit,requirements}){
  const updates=new Map(selected.map(r=>[key(r),course(r)]))
  const courses=[...state.courses.map(c=>updates.get(key(c))||c),...Array.from(updates).filter(([k])=>!existing.has(k)).map(([,v])=>v)]
  const next={...state,courses,profile:mode==='replace'?{...state.profile,startingRecord:undefined}:state.profile}
+ const selectionLabel=selected.length+(selected.length===1?' course':' courses')
+ const plan=activeMap(next.profile)
+ const linkedLabs=new Set(selected.map(row=>row.requirement))
+ const hiddenLabs=requirements.filter(item=>item.key.endsWith('lab')&&linkedLabs.has(item.key)&&!plan.labs?.[item.key]?.required)
+ const enabled=hiddenLabs.filter(item=>data?.requiredLabs?.[item.key])
+ if(enabled.length){
+  const labs={...plan.labs}
+  for(const item of enabled)labs[item.key]={...labs[item.key],required:true,combined:false}
+  next.profile=savePlan(next.profile,{...plan,labs})
+ }
  const preview=On(next),gpa=preview.cumulative
  const invalid=selected.some(r=>!(Object.hasOwn(zg,r.mark)||['TR','P','S','CR','W','IP','I'].includes(r.mark))||!r.code.trim()||!r.term.trim()||!r.name.trim()||!(r.credits>0&&r.credits<=100)||state.courses.filter(c=>key(c)===key(r)).length>1)
  const select=(label,value,options,change)=>h('select',{'aria-label':label,title:label,value,onChange:e=>change(e.target.value)},...options.map(([v,l])=>h('option',{key:v,value:v},l)))
@@ -7124,6 +7162,13 @@ function hbImport({state,commit,requirements}){
  totals&&h('p',null,'PDF totals · '+totals.earned+' earned credits · '+totals.credits+' GPA credits · '+totals.gpa+' GPA'),
  totals&&(totals.earned!==raw.earned||totals.credits!==raw.cumulative.credits||Math.abs(totals.gpa-raw.cumulative.gpa)>.001)&&h('strong',null,'Course totals differ from the PDF. Check grades and credits.'),
  data.skipped.length>0&&h('p',null,'Check manually · '+data.skipped.join(', ')),
+ hiddenLabs.length>0&&h('fieldset',{className:'review-labs'},
+  h('legend',null,'Required labs · '+plan.name),
+  h('p',null,'Check the labs to show on this map. Your transcript includes every course selected below.'),
+  hiddenLabs.map(item=>h('label',{key:item.key},
+   h('input',{type:'checkbox',checked:!!data.requiredLabs?.[item.key],
+    onChange:event=>set({...data,requiredLabs:{...data.requiredLabs,[item.key]:event.target.checked}})}),
+   item.label))),
  baseline&&select('Starting credits',mode,[['','How do these courses relate to your starting totals?'],['replace','Replace starting totals with itemized courses'],['covered','Completed courses already count in my starting totals'],['new','Add completed courses beyond my starting totals']],choose)),
  ...rows.map(r=>{
  const old=existing.get(key(r))
@@ -7135,7 +7180,7 @@ function hbImport({state,commit,requirements}){
  select('Prerequisite',r.requirement,[['','No prerequisite'],...requirements.map(x=>[x.key,x.label])],requirement=>patch(r,{requirement}))))
  }),
  h('footer',null,h('strong',null,invalid?'Fix missing fields, invalid credits or ambiguous matches.':updates.size!==selected.length?'Select only one row per course and term.':baseline&&!mode?'Choose how to handle starting totals above.':'After import · '+preview.earned+' earned · '+gpa.credits+' GPA credits · '+(gpa.gpa?.toFixed(academicRules(state.profile).precision)??'—')+' GPA'),
- h('div',null,h('button',{className:'button secondary',onClick:close},'Cancel'),h('button',{className:'button primary',disabled:!!(invalid||!selected.length||updates.size!==selected.length||baseline&&!mode),onClick:()=>{close();commit(next);msg('Imported '+selected.length+' courses.')}},'Import '+selected.length+' courses'))))))
+ h('div',null,h('button',{className:'button secondary',onClick:close},'Cancel'),h('button',{className:'button primary',disabled:!!(invalid||!selected.length||updates.size!==selected.length||baseline&&!mode),onClick:()=>{close();commit(next);msg('Imported '+selectionLabel+'.')}},'Import '+selectionLabel))))))
 }
 
 function Nb({landing:e,state:t,setState:a,onAdd:l,onEditAcademicRecord:i}){let[s,o]=(0,U.useState)(e?.view==="map"?"map":e!=null?"gradebook":"overview"),r=oe(t.profile.pathway),c=visibleRequirements(t.profile),d=Array.from(new Set(c.map(b=>b.branch))).slice(0,4),p=On(t),g=Qi(t.courses,t.profile),u=t.courses.filter(b=>b.status==="Completed"),y=Object.entries(t.courses.reduce((b,v)=>{let h=v.term||"Term not entered";return b[h]=[...b[h]??[],v],b},{})).filter(([term])=>termGpa(t,term).gpa!=null),D=b=>{window.confirm("Delete this course from your academic record?")&&a(v=>({...v,courses:v.courses.filter(h=>h.id!==b)}))};return(0,n.jsxs)("div",{className:"view",children:[(0,n.jsx)(Ma,{eyebrow:"Academic record",title:"Academics",detail:p.earned+" earned credits \xB7 "+p.cumulative.credits+" GPA credits \xB7 "+t.courses.filter(b=>["Transfer / IB","Graded transfer"].includes(b.specialType)&&b.status==="Completed").reduce((b,v)=>b+v.credits,0)+(t.profile.startingRecord?" itemized transfer credits \xB7 ":" transfer credits \xB7 ")+t.courses.filter(b=>b.status==="Current").reduce((b,v)=>b+v.credits,0)+" in progress",action:s==="transcript"?"":"Add course",onAction:()=>l("course")}),(0,n.jsx)(hbImport,{state:t,requirements:visibleRequirements(t.profile,true),commit:b=>{a(b);o("transcript")}}),t.profile.startingRecord&&(0,n.jsx)("p",{className:"quiet-copy",children:"Cumulative GPA includes your starting totals. Subject GPAs, term charts and prerequisites use individual courses only. Mark older courses already included when adding them."}),(0,n.jsx)("nav",{className:"workspace-tabs","aria-label":"Academic views",children:[{key:"overview",label:"Overview",icon:"grid"},{key:"gradebook",label:"Classes",icon:"book"},{key:"transcript",label:"Transcript",icon:"file"},{key:"map",label:"Prerequisite map",icon:"network"},{key:"planner",label:"GPA planner",icon:"calculator"}].filter(({key:b})=>!!0||b!=="planner").map(({key:b,label:v,icon:h})=>(0,n.jsxs)("button",{className:s===b?"active":"",onClick:()=>o(b),children:[(0,n.jsx)(q,{name:h,size:15}),v]},b))}),s==="overview"&&(0,n.jsxs)(n.Fragment,{children:[n.jsx("p",{className:"hb-note",children:[academicRules(t.profile).method+" estimate",academicRules(t.profile).target&&"Cumulative target "+academicRules(t.profile).target,academicRules(t.profile).scienceTarget&&"Science target "+academicRules(t.profile).scienceTarget].filter(Boolean).join(" · ")}),(0,n.jsx)("section",{className:"academic-summary",children:[{label:"Cumulative",value:p.cumulative.gpa,credits:p.cumulative.credits,tone:"indigo"},{label:"Science GPA",value:p.bcpm.gpa,credits:p.bcpm.credits,tone:"mint"},{label:t.profile.pathway==="medicine"||t.profile.pathway==="podiatry"?"All other":"Non-science estimate",value:p.ao.gpa,credits:p.ao.credits,tone:"coral"}].map(b=>(0,n.jsxs)("article",{className:"gpa-card",children:[(0,n.jsx)("span",{className:"card-kicker",children:b.label}),(0,n.jsxs)("div",{className:"gpa-line",children:[(0,n.jsx)("strong",{children:gradeDisplay(b.value,t.profile)}),(0,n.jsxs)("span",{children:[b.credits," credits"]})]}),(0,n.jsx)(Rn,{value:b.value?b.value/4*100:0,tone:b.tone})]},b.label))}),(0,n.jsxs)("section",{className:"content-grid academics-grid",children:[(0,n.jsxs)("article",{className:"panel",children:[(0,n.jsx)("div",{className:"panel-heading",children:(0,n.jsx)("div",{children:(0,n.jsx)("h2",{children:"GPA by term"})})}),y.length?(0,n.jsx)("div",{className:"term-chart",children:y.map(([b,v])=>{let h=termGpa(t,b).gpa;return(0,n.jsxs)("div",{className:"term-column",children:[(0,n.jsx)("div",{className:"term-bar-space",children:(0,n.jsx)("span",{className:"term-bar",style:{height:`${h?h/4*100:3}%`}})}),(0,n.jsx)("strong",{children:gradeDisplay(h,t.profile)}),(0,n.jsx)("small",{children:b})]},b)})}):(0,n.jsx)(oa,{icon:"chart",title:"No GPA trend yet",detail:"Add completed transcript courses to build a term-by-term view.",action:"Add first course",onAction:()=>l("course")})]}),(0,n.jsxs)("article",{className:"panel prerequisite-glance",children:[(0,n.jsxs)("div",{className:"panel-heading",children:[(0,n.jsxs)("div",{children:[(0,n.jsx)("span",{className:"card-kicker",children:"Core prerequisites"}),(0,n.jsxs)("h2",{children:[g.coreComplete," of ",g.coreTotal," complete"]})]}),(0,n.jsx)(Yh,{size:"small",value:g.coreTotal?g.coreComplete/g.coreTotal*100:0})]}),(0,n.jsx)("div",{className:"branch-list",children:d.map(b=>{let v=c.filter(m=>m.branch===b),h=v.filter(m=>g.completed.has(m.key)).length;return(0,n.jsxs)("button",{onClick:()=>o("map"),children:[(0,n.jsx)("span",{children:b}),(0,n.jsxs)("strong",{children:[h,"/",v.length]}),(0,n.jsx)(Rn,{value:h/v.length*100})]},b)})}),(0,n.jsxs)("p",{className:"disclaimer",children:["Requirements vary by ",r.label.toLowerCase()," program. Use this as an organizing template and verify every school directly."]})]})]})]}),s==="gradebook"&&(0,n.jsx)(Xb,{landing:typeof e==="string"?e:"",state:t,setState:a,onAdd:l}),s==="transcript"&&(0,n.jsxs)("section",{className:"panel transcript-panel",children:[(0,n.jsxs)("div",{className:"panel-heading",children:[(0,n.jsx)("div",{children:(0,n.jsxs)("h2",{children:[t.courses.length," transcript courses"]})}),(0,n.jsxs)("button",{className:"button secondary",onClick:()=>l("course"),children:[(0,n.jsx)(q,{name:"plus",size:15})," Add course"]})]}),t.courses.length?(0,n.jsxs)("div",{className:"transcript-table",children:[(0,n.jsxs)("div",{className:"transcript-head",children:[(0,n.jsx)("span",{children:"Course"}),(0,n.jsx)("span",{children:"Term"}),(0,n.jsx)("span",{children:"Classification"}),(0,n.jsx)("span",{children:"Credits"}),(0,n.jsx)("span",{children:"Grade"}),(0,n.jsx)("span",{})]}),[...t.courses].sort((b,v)=>(v.term||"").localeCompare(b.term||"")).map(b=>(0,n.jsxs)("div",{className:"transcript-row",children:[(0,n.jsxs)("div",{children:[(0,n.jsx)("strong",{children:b.code||b.name}),(0,n.jsx)("small",{children:b.code?b.name:b.institution}),(0,n.jsx)("em",{className:`status ${b.status.toLowerCase()}`,children:b.status})]}),(0,n.jsx)("span",{"data-label":"Term",children:b.term||"\u2014"}),(0,n.jsx)("span",{"data-label":"Classification",children:b.classification}),(0,n.jsx)("span",{"data-label":"Credits",children:b.credits}),(0,n.jsx)("span",{className:"grade-chip","data-label":"Grade",children:b.status==="Current"?wt(b):b.grade??({"Transfer / IB":"CR","Advanced Placement":"AP","International Baccalaureate":"IB","Withdrawal":"W","Pass / Fail":"P"}[b.specialType]||"—")}),(0,n.jsxs)("div",{className:"row-actions",style:{display:"flex",alignItems:"center",gap:"0.4rem"},children:[(0,n.jsx)("button",{className:"row-action",onClick:()=>i?.(b),"aria-label":`Edit ${b.code||b.name}`,title:`Edit ${b.code||b.name}`,style:{color:"#5f6485"},children:(0,n.jsx)(q,{name:"pencil",size:15})}),(0,n.jsx)("button",{className:"row-action",onClick:()=>D(b.id),"aria-label":`Delete ${b.name}`,title:`Delete ${b.name}`,children:(0,n.jsx)(q,{name:"trash",size:15})})]})]},b.id))]}):(0,n.jsx)(oa,{icon:"file",title:"Your transcript is blank",detail:"Add completed, current, or planned courses. Completed letter-graded courses feed the GPA estimate.",action:"Add first course",onAction:()=>l("course")})]}),s==="map"&&(0,n.jsx)(Ab,{state:t,onAdd:()=>l("course"),setState:a}),!!0&&s==="planner"&&(0,n.jsx)(xb,{state:t})]})}function Ab({state:e,setState:t,onAdd:a}){let l=oe(e.profile.pathway),i=visibleRequirements(e.profile),[s,o]=(0,U.useState)(null),[r,c]=(0,U.useState)(!1),[d,p]=(0,U.useState)(""),g=S=>e.courses.filter(x=>courseLinks(x,e.profile).includes(S.key)),u=S=>requirementDone(S,e.courses,e.profile),y=S=>!u(S)&&g(S).some(x=>x.status==="Current"),D=S=>S.filter(u).length+"/"+S.length+" complete",b=()=>{o(null),c(!1),p("")},v=(id,key,keep=false)=>{
